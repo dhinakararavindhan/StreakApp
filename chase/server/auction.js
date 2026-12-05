@@ -29,9 +29,9 @@ const pubPlayer = (p) => ({ id: p.id, name: p.name, team: p.team, year: p.year, 
 
 function shuffle(arr, r) { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] } return a }
 const SETS = [['BAT', 'Batters'], ['AR', 'All-rounders'], ['WK', 'Wicketkeepers'], ['BWL', 'Bowlers']]
-function buildLots(mode, teamsN, r) {
+function buildLots(mode, teamsN, r, minSquad = MIN_SQUAD) {
   const m = MODES[mode]
-  const n = m.per ? Math.min(POOL.length, teamsN * m.per) : POOL.length
+  const n = m.per ? Math.min(POOL.length, teamsN * Math.max(m.per, minSquad + 1)) : POOL.length
   let list
   if (mode === 'mini') list = Array.from({ length: n }, (_, i) => POOL[Math.floor((i * POOL.length) / n)]) // every k-th by rating: stars to bargains
   else list = POOL.slice(0, n)
@@ -48,16 +48,41 @@ const newCode = () => { for (;;) { const c = Array.from({ length: 5 }, () => COD
 const err = (message, code = 400) => ({ error: message, code })
 
 function newTeam(room, fr, name, device, bot) {
-  const t = { i: room.teams.length, fr, name, device: device || null, bot: !!bot, purse: MODES[room.mode].purse, squad: [], bias: 0.85 + Math.random() * 0.3, nextAct: 0 }
+  const t = { i: room.teams.length, fr, name, device: device || null, bot: !!bot, purse: room.purse, squad: [], bias: 0.85 + Math.random() * 0.3, nextAct: 0 }
   room.teams.push(t); return t
 }
-export function createRoom({ device, name, franchise, mode, vis, maxTeams, fillBots, speed }) {
+// The rules a room is played by, set by whoever creates it (and editable by the host until the auction starts).
+// input: { mode, maxTeams, purseCr, minSquad, maxSquad, timerSec | speed, vis, fillBots }
+export function applyRules(room, input) {
+  const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d }
+  const mode = input.mode === undefined ? room.mode : input.mode
+  if (!MODES[mode]) return err('Pick an auction type.')
+  const minSquad = num(input.minSquad, 5, 15, room.minSquad ?? MIN_SQUAD)
+  const maxSquad = num(input.maxSquad, minSquad, 25, Math.max(minSquad, room.maxSquad ?? MODES[mode].maxSquad))
+  const maxTeams = num(input.maxTeams, Math.max(2, room.teams.length), 10, room.maxTeams ?? 6)
+  if (maxTeams * minSquad > POOL.length) return err(`There are only ${POOL.length} players: ${maxTeams} teams of ${minSquad} don't fit. Lower the teams or the squad size.`)
+  room.mode = mode; room.minSquad = minSquad; room.maxSquad = maxSquad; room.maxTeams = maxTeams
+  room.purse = num(input.purseCr, 20, 400, (room.purse ?? MODES[mode].purse) / 100) * 100
+  room.timer = (input.timerSec !== undefined ? num(input.timerSec, 5, 60, 12) * 1000 : SPEEDS[input.speed]) || room.timer || SPEEDS.normal
+  if (input.vis !== undefined) room.vis = input.vis === 'private' ? 'private' : 'public'
+  if (input.fillBots !== undefined) room.fillBots = input.fillBots !== false
+  for (const t of room.teams) t.purse = room.purse
+  return { ok: true }
+}
+export function setRules(room, device, input) {
+  const host = room.teams[room.host]; if (!host || host.device !== device) return err('Only the host can change the rules.', 403)
+  if (room.phase !== 'lobby') return err('The rules are locked once the auction starts.', 409)
+  const r = applyRules(room, input); room.touched = Date.now(); return r
+}
+export function createRoom({ device, name, franchise, mode, vis, maxTeams, fillBots, speed, purseCr, minSquad, maxSquad, timerSec }) {
   if (!MODES[mode]) return err('Pick an auction type.')
   if (!FRANCHISES.some((f) => f.id === franchise)) return err('Pick your team.')
   const room = {
-    code: newCode(), mode, vis: vis === 'private' ? 'private' : 'public', timer: SPEEDS[speed] || SPEEDS.normal, maxTeams: Math.min(10, Math.max(2, Number(maxTeams) || 6)),
-    fillBots: fillBots !== false, phase: 'lobby', created: Date.now(), touched: Date.now(), teams: [], host: 0, lots: [], lotIdx: -1, cur: null, sold: [], unsold: [], results: null, streams: new Set(), spectators: new Set(),
+    code: newCode(), mode, vis: 'public', timer: SPEEDS.normal, maxTeams: 6, purse: MODES[mode].purse, minSquad: MIN_SQUAD, maxSquad: MODES[mode].maxSquad,
+    fillBots: true, phase: 'lobby', created: Date.now(), touched: Date.now(), teams: [], host: 0, lots: [], lotIdx: -1, cur: null, sold: [], unsold: [], results: null, streams: new Set(), spectators: new Set(),
   }
+  const r = applyRules(room, { mode, vis, maxTeams, fillBots, speed, purseCr: purseCr ?? MODES[mode].purse / 100, minSquad, maxSquad: maxSquad ?? MODES[mode].maxSquad, timerSec })
+  if (r.error) return r
   newTeam(room, franchise, name, device, false)
   rooms.set(room.code, room)
   return { room }
@@ -90,21 +115,22 @@ export function startRoom(room, device) {
   const free = FRANCHISES.filter((f) => !room.teams.some((t) => t.fr === f.id))
   if (room.fillBots) { while (room.teams.length < room.maxTeams && free.length) { const f = free.splice(Math.floor(Math.random() * free.length), 1)[0]; newTeam(room, f.id, f.city + ' bot', null, true) } }
   if (room.teams.length < 2) return err('Need at least 2 teams. Turn on bots or wait for a friend.')
+  if (room.teams.length * room.minSquad > POOL.length) return err(`Not enough players for ${room.teams.length} teams of ${room.minSquad}.`)
   const r = rng(hashStr(room.code + 'lots'))
-  room.lots = buildLots(room.mode, room.teams.length, r); room.phase = 'auction'; room.lotIdx = -1; room.touched = Date.now()
+  room.lots = buildLots(room.mode, room.teams.length, r, room.minSquad); room.phase = 'auction'; room.lotIdx = -1; room.touched = Date.now()
   nextLot(room, Date.now() + 2500)
   return { ok: true }
 }
 
 // ---------- the auction ----------
-const needAfter = (team) => Math.max(0, MIN_SQUAD - (team.squad.length + 1)) // players still needed after one more
+const needAfter = (room, team) => Math.max(0, room.minSquad - (team.squad.length + 1)) // players still needed after one more
 export function canBid(room, team, amount) {
   const cur = room.cur
   if (!cur || cur.status !== 'bidding') return 'The lot is closed.'
   if (cur.leader === team.i) return 'You already have the highest bid.'
-  if (team.squad.length >= MODES[room.mode].maxSquad) return 'Your squad is full.'
+  if (team.squad.length >= room.maxSquad) return 'Your squad is full.'
   if (amount > team.purse) return 'Not enough purse.'
-  if (team.purse - amount < needAfter(team) * MIN_BASE) return `Keep ${fmtL(needAfter(team) * MIN_BASE)} for the ${needAfter(team)} players you still need.`
+  if (team.purse - amount < needAfter(room, team) * MIN_BASE) return `Keep ${fmtL(needAfter(room, team) * MIN_BASE)} for the ${needAfter(room, team)} players you still need.`
   return ''
 }
 export const nextBidOf = (cur) => (cur.bid > 0 ? cur.bid + incOf(cur.bid) : cur.base)
@@ -149,7 +175,7 @@ function botLimit(room, team, p) {
   if (p.bwl >= 60) m *= bowlers < 5 ? 1.1 : 0.8
   const same = sq.filter((x) => x.role === p.role).length
   m *= same >= 5 ? 0.7 : 1
-  const left = room.lots.length - room.lotIdx - 1, need = Math.max(0, MIN_SQUAD - team.squad.length)
+  const left = room.lots.length - room.lotIdx - 1, need = Math.max(0, room.minSquad - team.squad.length)
   if (need > 0 && left <= need * 2 + 2) m *= 1.5 // running out of lots: must buy
   return Math.round((p.value * m * (0.9 + Math.random() * 0.2)) / 5) * 5
 }
@@ -200,12 +226,12 @@ function pickXI(squadIds) {
 }
 function finish(room) {
   room.phase = 'done'; room.cur = null
-  // anyone short of a team is topped up from the unsold players (best first), then from the whole pool, at no cost
+  // anyone short of a full XI is topped up with the weakest free agents, at no cost
   const taken = new Set(room.teams.flatMap((t) => t.squad.map((x) => x.id)))
-  const spare = [...room.unsold, ...POOL.map((p) => p.id)].filter((id, i, a) => a.indexOf(id) === i)
-  for (const t of room.teams) {
+  const spare = [...POOL].sort((x, y) => x.ov - y.ov).map((p) => p.id) // free agents: the weakest first, so spending your purse well matters
+  for (const t of room.teams) { // a league side always needs a full XI
     t.filled = 0
-    while (t.squad.length < MIN_SQUAD) { const id = spare.find((x) => !taken.has(x)); if (!id) break; taken.add(id); t.squad.push({ id, price: 0, reserve: true }); t.filled++ }
+    while (t.squad.length < Math.max(room.minSquad, 11)) { const id = spare.find((x) => !taken.has(x)); if (!id) break; taken.add(id); t.squad.push({ id, price: 0, reserve: true }); t.filled++ }
   }
   const sides = room.teams.map((t) => { const xi = pickXI(t.squad.map((x) => x.id)); return { t: t.i, xi, attack: autoAttack(xi) } })
   const table = room.teams.map((t) => ({ t: t.i, p: 0, w: 0, l: 0, tie: 0, pts: 0, rf: 0, ra: 0 }))
@@ -230,7 +256,7 @@ export function viewOf(room, device, now = Date.now()) {
   const teams = room.teams.map((t) => ({ i: t.i, fr: t.fr, name: t.name, bot: t.bot, purse: t.purse, n: t.squad.length, host: t.i === room.host }))
   const v = {
     now, code: room.code, mode: room.mode, modeLabel: MODES[room.mode].label, vis: room.vis, phase: room.phase, timer: room.timer, maxTeams: room.maxTeams, fillBots: room.fillBots,
-    minSquad: MIN_SQUAD, maxSquad: MODES[room.mode].maxSquad, me: me ? me.i : -1, isHost: !!me && me.i === room.host, teams, lots: room.lots.length, spectators: room.spectators.size,
+    minSquad: room.minSquad, maxSquad: room.maxSquad, rules: { mode: room.mode, purse: room.purse, minSquad: room.minSquad, maxSquad: room.maxSquad, timer: room.timer / 1000, maxTeams: room.maxTeams, vis: room.vis, fillBots: room.fillBots }, me: me ? me.i : -1, isHost: !!me && me.i === room.host, teams, lots: room.lots.length, spectators: room.spectators.size,
     sold: room.sold.slice(0, 10).map((s) => ({ p: pubPlayer(POOL_BY_ID.get(s.id)), t: s.t, price: s.price })), unsold: room.unsold.length,
     mySquad: me ? me.squad.map((x) => ({ p: pubPlayer(POOL_BY_ID.get(x.id)), price: x.price, reserve: !!x.reserve })) : [],
   }

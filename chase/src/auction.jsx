@@ -18,6 +18,39 @@ const Chip = ({ id, active, small, onClick, disabled, title }) => (
   <button type="button" disabled={disabled} className={'frc' + (active ? ' on' : '') + (small ? ' sm' : '')} onClick={onClick} title={title}>{id}</button>
 )
 
+const PURSES = [50, 75, 100, 120, 150, 200, 300]
+const TIMERS = [5, 8, 12, 20, 30, 45, 60]
+export const defaultRules = (mode) => ({ mode, maxTeams: 6, purse: MODES[mode].purse / 100, minSquad: MIN_SQUAD, maxSquad: MODES[mode].maxSquad, timer: 12, vis: 'public', fillBots: true })
+const rulesToApi = (r) => ({ mode: r.mode, maxTeams: r.maxTeams, purseCr: r.purse, minSquad: r.minSquad, maxSquad: r.maxSquad, timerSec: r.timer, vis: r.vis, fillBots: r.fillBots })
+// the rules of an auction: the number of teams, the purse, the squad size, the clock. Set by whoever hosts the room.
+function RulesFields({ rules, set, minTeams = 2 }) {
+  const up = (k, v) => set({ ...rules, [k]: v })
+  const num = (k) => (e) => up(k, Number(e.target.value))
+  return (
+    <>
+      <div className="auc-l">Auction type
+        <div className="auc-modes">{Object.entries(MODES).map(([k, m]) => (
+          <button key={k} type="button" className={'auc-mode' + (rules.mode === k ? ' on' : '')} onClick={() => set({ ...rules, mode: k, purse: m.purse / 100, maxSquad: Math.max(rules.minSquad, m.maxSquad) })}><b>{m.label}</b><small>{m.blurb}</small></button>
+        ))}</div>
+      </div>
+      <div className="auc-row2">
+        <label className="auc-l">Number of teams<select value={rules.maxTeams} onChange={num('maxTeams')}>{[2, 3, 4, 5, 6, 7, 8, 9, 10].filter((n) => n >= minTeams).map((n) => <option key={n} value={n}>{n} teams</option>)}</select></label>
+        <label className="auc-l">Purse per team<select value={rules.purse} onChange={num('purse')}>{[...new Set([...PURSES, rules.purse])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>₹{n} Cr</option>)}</select></label>
+      </div>
+      <div className="auc-row2">
+        <label className="auc-l">Squad: at least<select value={rules.minSquad} onChange={(e) => { const v = Number(e.target.value); set({ ...rules, minSquad: v, maxSquad: Math.max(v, rules.maxSquad) }) }}>{[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((n) => <option key={n} value={n}>{n} players</option>)}</select></label>
+        <label className="auc-l">Squad: at most<select value={rules.maxSquad} onChange={num('maxSquad')}>{Array.from({ length: 26 - rules.minSquad }, (_, i) => rules.minSquad + i).map((n) => <option key={n} value={n}>{n} players</option>)}</select></label>
+      </div>
+      <div className="auc-row2">
+        <label className="auc-l">Time per player<select value={rules.timer} onChange={num('timer')}>{TIMERS.map((n) => <option key={n} value={n}>{n} seconds</option>)}</select></label>
+        <label className="auc-l">Who can join<select value={rules.vis} onChange={(e) => up('vis', e.target.value)}><option value="public">Public: anyone</option><option value="private">Private: link only</option></select></label>
+      </div>
+      <label className="auc-l auc-chk2"><input type="checkbox" checked={rules.fillBots} onChange={(e) => up('fillBots', e.target.checked)} /> Fill empty teams with bots when the auction starts</label>
+    </>
+  )
+}
+const rulesLine = (r) => `${MODES[r.mode].label} · ₹${r.purse / 100 | 0} Cr purse · squad ${r.minSquad}–${r.maxSquad} · ${r.timer}s per player · ${r.maxTeams} teams`
+
 // ---------- entry: create or join ----------
 export default function AuctionScreen({ initialCode, onBack }) {
   const [code, setCode] = useState(initialCode || '')
@@ -28,11 +61,7 @@ export default function AuctionScreen({ initialCode, onBack }) {
 function Hub({ onBack, onEnter }) {
   const [name, setNameState] = useState(getName() || randomName())
   const [team, setTeam] = useState('CHE')
-  const [mode, setMode] = useState('mini')
-  const [vis, setVis] = useState('public')
-  const [teams, setTeams] = useState(6)
-  const [speed, setSpeed] = useState('normal')
-  const [bots, setBots] = useState(true)
+  const [rules, setRules] = useState(defaultRules('mini'))
   const [join, setJoin] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -42,10 +71,10 @@ function Hub({ onBack, onEnter }) {
   const create = async () => {
     if (!goodName()) return
     setBusy(true); setMsg('')
-    const r = await createRoom({ name: name.trim() || randomName(), franchise: team, mode, vis, maxTeams: teams, fillBots: bots, speed })
+    const r = await createRoom({ name: name.trim() || randomName(), franchise: team, ...rulesToApi(rules) })
     setBusy(false)
     if (!r.ok) return setMsg(r.error || 'Could not create the room.')
-    track('auction_create', { mode }); onEnter(r.code)
+    track('auction_create', { mode: rules.mode }); onEnter(r.code)
   }
   return (
     <main className="auc">
@@ -53,22 +82,10 @@ function Hub({ onBack, onEnter }) {
       <p className="hint">Bid for IPL players against your friends, build a squad within your purse, then your squads play a league.</p>
 
       <section className="card auc-form">
-        <b>Start a room</b>
+        <b>Start a room</b><small className="mut">You are the host: you set the number of teams and the rules.</small>
         <label className="auc-l">Your name<input value={name} maxLength={16} onChange={(e) => setNameState(e.target.value)} /></label>
         <div className="auc-l">Your team<div className="frs">{FRANCHISES.map((f) => <Chip key={f.id} id={f.id} active={team === f.id} onClick={() => setTeam(f.id)} title={f.city} />)}</div></div>
-        <div className="auc-l">Auction type
-          <div className="auc-modes">{Object.entries(MODES).map(([k, m]) => (
-            <button key={k} type="button" className={'auc-mode' + (mode === k ? ' on' : '')} onClick={() => setMode(k)}><b>{m.label}</b><small>{m.blurb} {fmtL(m.purse)} purse.</small></button>
-          ))}</div>
-        </div>
-        <div className="auc-row2">
-          <label className="auc-l">Who can join<select value={vis} onChange={(e) => setVis(e.target.value)}><option value="public">Public: anyone</option><option value="private">Private: link only</option></select></label>
-          <label className="auc-l">Teams<select value={teams} onChange={(e) => setTeams(Number(e.target.value))}>{[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n} teams</option>)}</select></label>
-        </div>
-        <div className="auc-row2">
-          <label className="auc-l">Pace<select value={speed} onChange={(e) => setSpeed(e.target.value)}><option value="fast">Fast ({SPEEDS.fast / 1000}s)</option><option value="normal">Normal ({SPEEDS.normal / 1000}s)</option><option value="relaxed">Relaxed ({SPEEDS.relaxed / 1000}s)</option></select></label>
-          <label className="auc-l auc-chk"><input type="checkbox" checked={bots} onChange={(e) => setBots(e.target.checked)} /> Fill empty teams with bots</label>
-        </div>
+        <RulesFields rules={rules} set={setRules} />
         {msg && <small className="warn">{msg}</small>}
         <button className="primary" disabled={busy} onClick={create}>{busy ? 'Creating…' : 'Create room'}</button>
       </section>
@@ -117,7 +134,10 @@ function Lobby({ room, onLeave }) {
     setName(name.trim()); const r = await act('join', { name: name.trim() || randomName(), franchise: team }); if (!r.ok) setMsg(r.error); else track('auction_join', {})
   }
   const leave = async () => { await act('leave'); onLeave() }
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(null)
   const slots = Array.from({ length: s.maxTeams }, (_, i) => s.teams[i] || null)
+  const saveRules = async () => { const r = await act('rules', rulesToApi(draft)); if (!r.ok) setMsg(r.error); else { setMsg(''); setEditing(false) } }
   return (
     <main className="auc">
       <header className="auc-head"><button className="link" onClick={leave}>← Leave</button><b>{s.modeLabel}</b><span className="mut">{s.vis === 'private' ? '🔒' : '🌐'}</span></header>
@@ -132,7 +152,13 @@ function Lobby({ room, onLeave }) {
             <span className="frc sm on">{t ? t.fr : '·'}</span><span className="nm">{t ? t.name : s.fillBots ? 'Bot will join' : 'Open slot'}</span>{t && t.host && <span className="tag">Host</span>}{t && t.i === s.me && <span className="tag">You</span>}
           </li>
         ))}</ol>
-        <small className="mut">{MODES[s.mode].blurb} {fmtL(MODES[s.mode].purse)} purse · squad of {MIN_SQUAD}–{s.maxSquad} · {s.timer / 1000}s per player.</small>
+      </section>
+      <section className="card auc-form">
+        <b>Rules</b>
+        {!editing && <small className="mut">{rulesLine(s.rules)}.</small>}
+        {!editing && s.isHost && <button className="ghost small" onClick={() => { setDraft({ ...s.rules }); setEditing(true) }}>Change the rules</button>}
+        {editing && <><RulesFields rules={draft} set={setDraft} minTeams={s.teams.length} />{msg && <small className="warn">{msg}</small>}<div className="auc-btns"><button className="primary" onClick={saveRules}>Save rules</button><button className="ghost" onClick={() => { setEditing(false); setMsg('') }}>Cancel</button></div></>}
+        {!s.isHost && !editing && <small className="mut">The host sets the rules before the auction starts.</small>}
       </section>
       {s.me < 0 && s.teams.length < s.maxTeams && (
         <section className="card auc-form">

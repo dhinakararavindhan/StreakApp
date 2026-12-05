@@ -929,3 +929,5 @@ small.warn { color: var(--red, #d6455d); font-weight: 600; font-size: 0.74rem; }
 .auc-ms { display: grid; gap: 6px; }
 .auc-m { display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; padding: 8px 12px !important; }
 .auc-m .w { font-weight: 800; }
+.auc-chk2 { flex-direction: row; align-items: center; gap: 8px; font-size: 0.78rem; }
+.auc-chk2 input { width: 18px; height: 18px; accent-color: var(--accent); }

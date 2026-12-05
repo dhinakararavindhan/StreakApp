@@ -355,13 +355,14 @@ async function auctionApi(req, res, url) {
   const device = String(b.device || ''); if (!validDevice(device)) return send(res, 400, { error: 'bad device' })
   const fail = (r) => send(res, r.code || 400, { error: r.error, ...(r.state ? { state: r.state } : {}) })
   if (path === 'create') {
-    const r = AU.createRoom({ device, name: cleanName(b.name, device), franchise: b.franchise, mode: b.mode, vis: b.vis, maxTeams: b.maxTeams, fillBots: b.fillBots, speed: b.speed })
+    const r = AU.createRoom({ device, name: cleanName(b.name, device), franchise: b.franchise, mode: b.mode, vis: b.vis, maxTeams: b.maxTeams, fillBots: b.fillBots, speed: b.speed, purseCr: b.purseCr, minSquad: b.minSquad, maxSquad: b.maxSquad, timerSec: b.timerSec })
     if (r.error) return fail(r)
     return done(r.room, device, { code: r.room.code })
   }
   const room = AU.rooms.get(roomCode(b.code)); if (!room) return send(res, 404, { error: 'Room not found. It may have ended.' })
   let r
   if (path === 'join') { r = AU.joinRoom(room, { device, name: cleanName(b.name, device), franchise: b.franchise }); if (r.error) return fail(r); return done(room, device) }
+  if (path === 'rules') { r = AU.setRules(room, device, b); if (r.error) return fail(r); return done(room, device) }
   if (path === 'start') { r = AU.startRoom(room, device); if (r.error) return fail(r); return done(room, device) }
   if (path === 'bid') { r = AU.humanBid(room, device, Number(b.amount)); if (r.error) return send(res, r.code || 400, { error: r.error, state: AU.viewOf(room, device) }); return done(room, device) }
   if (path === 'pass') { r = AU.humanPass(room, device); if (r.error) return fail(r); return done(room, device) }
