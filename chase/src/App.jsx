@@ -4,6 +4,7 @@ import { hashStr, rng, todayKey } from './rng.js'
 import { randomName } from './util.js'
 import { badName } from './names.js'
 import Feedback from './feedback.jsx'
+import AuctionScreen from './auction.jsx'
 import { simulate, teamRatings, verdict, simulateBowl, simulateSuper, superOpponent, opponentFor, bowlRatings, bowlVerdict, simulateFull, autoAttack } from './sim.js'
 import { load, liveStreak, recordDaily, recordPractice, recordVs, histKey, seenIntro, markIntroSeen, BADGES } from './storage.js'
 import { shareCard } from './card.js'
@@ -94,6 +95,12 @@ export default function App() {
     const c = (new URLSearchParams(window.location.search).get('vs') || '').toUpperCase()
     if (!/^[A-Z0-9]{6}$/.test(c)) return
     getVs(c).then((info) => setVsInfo(info)).catch(() => setVsInfo({ code: c, missing: true })).finally(() => setScreen('vs'))
+  }, [])
+  // open a friend's auction room (?room=CODE)
+  const [auctionCode, setAuctionCode] = useState('')
+  useEffect(() => {
+    const c = (new URLSearchParams(window.location.search).get('room') || '').toUpperCase()
+    if (/^[A-Z0-9]{5}$/.test(c)) { setAuctionCode(c); setScreen('auction') }
   }, [])
   const leaveVs = () => { try { window.history.replaceState(null, '', '/') } catch {}; setScreen('home') }
   const newCode = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('')
@@ -192,9 +199,10 @@ export default function App() {
 
   return (
     <div className={'app' + (navOn ? ' has-nav' : '')}>
-      {screen === 'home' && <Home onFeedback={() => setScreen('feedback')} stats={stats} saved={saved} onContinue={continueMatch} onDiscard={discardMatch} onBackup={() => setScreen('backup')} onStart={start} onBoard={() => setScreen('board')} onStats={() => setScreen('stats')} onHelp={() => { track('howto_open'); setScreen('howto') }} onPrivacy={() => setScreen('privacy')} onRecap={() => setScreen('recap')} />}
+      {screen === 'home' && <Home onAuction={() => setScreen('auction')} onFeedback={() => setScreen('feedback')} stats={stats} saved={saved} onContinue={continueMatch} onDiscard={discardMatch} onBackup={() => setScreen('backup')} onStart={start} onBoard={() => setScreen('board')} onStats={() => setScreen('stats')} onHelp={() => { track('howto_open'); setScreen('howto') }} onPrivacy={() => setScreen('privacy')} onRecap={() => setScreen('recap')} />}
       {screen === 'privacy' && <Privacy onBack={home} />}
       {screen === 'feedback' && <Feedback onBack={home} />}
+      {screen === 'auction' && <AuctionScreen key={auctionCode} initialCode={auctionCode} onBack={() => { setAuctionCode(''); home() }} />}
       {screen === 'backup' && <Backup onBack={home} onRestored={() => { setStats(load()); setSaved(readResume()) }} />}
       {screen === 'match' && viewMatch && <MatchView m={viewMatch} onBack={() => setScreen('stats')} />}
       {screen === 'howto' && <HowTo onClose={() => { markIntroSeen(); setScreen('home') }} />}
@@ -259,7 +267,7 @@ function resumeLabel(r) {
   return `${kindName} ${mode}${lvl} · ${step}`
 }
 
-function Home({ onFeedback, stats, saved, onContinue, onDiscard, onBackup, onStart, onBoard, onStats, onHelp, onRecap, onPrivacy }) {
+function Home({ onAuction, onFeedback, stats, saved, onContinue, onDiscard, onBackup, onStart, onBoard, onStats, onHelp, onRecap, onPrivacy }) {
   const [imp, setImp] = useState(impactPref)
   const today = todayKey()
   const streak = liveStreak(stats)
@@ -313,6 +321,12 @@ function Home({ onFeedback, stats, saved, onContinue, onDiscard, onBackup, onSta
       )}
 
       <div className="mgrid">
+        <section className="mode sm wide auc-card">
+          <h2>🔨 Auction <span className="newtag">NEW</span></h2>
+          <p>Bid for IPL players with friends in a live auction, then your squads play a league.</p>
+          <div className="wide-row"><button className="primary" onClick={onAuction}>Open auction</button></div>
+        </section>
+
         <section className="mode sm wide">
           <h2>🏟️ Full match</h2>
           <p>Bat and bowl a whole T20 with one XI. Win the match.</p>

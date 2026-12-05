@@ -54,5 +54,13 @@ Push needs HTTPS in production (localhost is exempt). Without VAPID keys the ser
 ## Analytics and audience data
 Anonymous usage events (`src/analytics.js`, `server/analytics.js`), an optional consented profile (`src/privacy.jsx`), a token-protected `/admin` dashboard (`server/admin.html`) and push broadcasts. See DEPLOY.md. Players under 18 are never profiled and get no analytics.
 
+## Auction (live multiplayer)
+Home -> "Auction". Friends (and bots) bid for IPL players in a live auction, then the squads play a round-robin league.
+- Server: `server/auction.js` (rooms in memory, expire after a day), routes under `/api/auction/*`, live updates over server-sent events (`/api/auction/stream`) with a polling fallback.
+- Modes (src/auctionShared.js): Mini (balanced pool, 100 Cr purse), Mega (every player, 120 Cr), Legends (top-rated only). Squad of 11-15 (18 in Mega); lots come in sets (marquee, batters, all-rounders, keepers, bowlers); bid increments grow with the price; a late bid adds a few seconds; players can pass; when every human has passed the lot wraps up quickly.
+- Bots fill empty teams (and take over a team whose player leaves). They value players by rating and squad needs, and always keep enough purse to reach 11 players.
+- After the last lot (or the host ending it), short squads are topped up with free picks, each team's XI is chosen automatically, and every pair of teams plays one match (`simulateTeams` in src/sim.js: both teams use the same batting engine, so the league is symmetric).
+- Player data is the app's own fan-made ratings (no official auction lists or prices).
+
 ## Load test
 `node scripts/loadtest.mjs <base-url> [players=250] [games-each=3] [concurrency=40]` runs virtual players that open the app, draft an XI, run the same chase simulation as the app, post the score, and read the boards. It checks every posted score against the server's own re-run and prints latency percentiles. Test players are deleted afterwards (`CLEANUP=0` keeps them). Use `SPOOF_IP=1` against a local server so each virtual player has its own client IP (the API allows 120 requests per minute per IP).

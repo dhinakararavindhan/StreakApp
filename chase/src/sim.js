@@ -248,6 +248,16 @@ export function simulateFull(xi, attack, { seedStr, cap = -1, first = 'bat', con
   return { first, impact, batXi, opp: oppInfo, inn1, inn2, myBatting: inn2, myBowling: inn1, myScore: T, oppScore: R, ...out }
 }
 
+// Team v team (used by the auction league): a = { xi, attack }, b = { xi, attack }. `a` bats first.
+export function simulateTeams(a, b, seedStr, cond = null) {
+  // both innings use the same batting engine, so the two teams are treated alike
+  const inn1 = simulate(a.xi, rng(hashStr(seedStr + 'tA' + a.xi.map((p) => p.id).join('|'))), OPEN_TARGET, { cond, grit: oppAttackGrit(b.attack) * FULL_GRIT })
+  const S = inn1.score
+  const inn2 = simulate(b.xi, rng(hashStr(seedStr + 'tB' + b.xi.map((p) => p.id).join('|'))), S + 1, { cond, grit: oppAttackGrit(a.attack) * FULL_GRIT })
+  const T = inn2.score
+  return { aScore: S, aWkts: inn1.wickets, aBalls: inn1.ballsUsed, bScore: T, bWkts: inn2.wickets, bBalls: inn2.ballsUsed, winner: T >= S + 1 ? 'b' : T === S ? 'tie' : 'a' }
+}
+
 // the five best bowlers of an XI (a sensible default attack), in slot order: strongest opens and closes
 export function autoAttack(xi) {
   const best = [...xi].sort((a, b) => b.bwl - a.bwl).slice(0, 5)

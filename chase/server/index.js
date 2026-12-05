@@ -12,6 +12,7 @@ import { conditionFor, modifierFor, pickAllowed, orderOK, dailyPoints, mondayOf 
 import crypto from 'node:crypto'
 import * as AN from './analytics.js'
 import * as MX from './matches.js'
+import * as AU from './auction.js'
 import { AGE_BANDS, STATES, TEAM_CITIES } from '../src/profile.js'
 import { rng, hashStr, todayKey } from '../src/rng.js'
 import { badName, FIRST_NAMES, LAST_NAMES } from '../src/names.js'
@@ -323,10 +324,57 @@ const readJson = (req, max = 20000) => new Promise((res, rej) => {
 })
 const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)) }
 
+// ---------- live auction (rooms in memory, pushed to players over server-sent events) ----------
+const arate = new Map()
+setInterval(() => arate.clear(), 60000).unref()
+const pushRoom = (room) => { for (const st of room.streams) { try { st.res.write(`data: ${JSON.stringify(AU.viewOf(room, st.device))}\n\n`) } catch {} } }
+setInterval(() => { const now = Date.now(); for (const room of AU.rooms.values()) { try { if (AU.tick(room, now)) pushRoom(room) } catch (e) { console.error('auction tick', e.message) } } }, 400).unref()
+setInterval(() => AU.purgeRooms(), 60000).unref()
+const roomCode = (c) => { c = String(c || '').toUpperCase().trim(); return /^[A-Z0-9]{5}$/.test(c) ? c : '' }
+async function auctionApi(req, res, url) {
+  const ip = clientIp(req); const n = (arate.get(ip) || 0) + 1; arate.set(ip, n)
+  if (n > 900) return send(res, 429, { error: 'slow down' })
+  const path = url.pathname.slice('/api/auction/'.length)
+  const done = (room, device, extra = {}) => { pushRoom(room); return send(res, 200, { ...extra, state: AU.viewOf(room, device) }) }
+  if (req.method === 'GET' && path === 'rooms') return send(res, 200, { rooms: AU.publicList() })
+  if (req.method === 'GET' && (path === 'state' || path === 'stream')) {
+    const room = AU.rooms.get(roomCode(url.searchParams.get('code'))); const device = String(url.searchParams.get('device') || '')
+    if (!room) return send(res, 404, { error: 'Room not found. It may have ended.' })
+    if (path === 'state') return send(res, 200, { state: AU.viewOf(room, device) })
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+    const st = { res, device }, watching = !room.teams.some((t) => t.device === device) ? 'w' + crypto.randomBytes(4).toString('hex') : null
+    room.streams.add(st); if (watching) room.spectators.add(watching)
+    res.write(`retry: 2000\ndata: ${JSON.stringify(AU.viewOf(room, device))}\n\n`)
+    if (watching) pushRoom(room)
+    const hb = setInterval(() => { try { res.write(': ping\n\n') } catch {} }, 20000)
+    req.on('close', () => { clearInterval(hb); room.streams.delete(st); if (watching) { room.spectators.delete(watching); pushRoom(room) } })
+    return
+  }
+  if (req.method !== 'POST') return send(res, 404, { error: 'not found' })
+  const b = await readJson(req)
+  const device = String(b.device || ''); if (!validDevice(device)) return send(res, 400, { error: 'bad device' })
+  const fail = (r) => send(res, r.code || 400, { error: r.error, ...(r.state ? { state: r.state } : {}) })
+  if (path === 'create') {
+    const r = AU.createRoom({ device, name: cleanName(b.name, device), franchise: b.franchise, mode: b.mode, vis: b.vis, maxTeams: b.maxTeams, fillBots: b.fillBots, speed: b.speed })
+    if (r.error) return fail(r)
+    return done(r.room, device, { code: r.room.code })
+  }
+  const room = AU.rooms.get(roomCode(b.code)); if (!room) return send(res, 404, { error: 'Room not found. It may have ended.' })
+  let r
+  if (path === 'join') { r = AU.joinRoom(room, { device, name: cleanName(b.name, device), franchise: b.franchise }); if (r.error) return fail(r); return done(room, device) }
+  if (path === 'start') { r = AU.startRoom(room, device); if (r.error) return fail(r); return done(room, device) }
+  if (path === 'bid') { r = AU.humanBid(room, device, Number(b.amount)); if (r.error) return send(res, r.code || 400, { error: r.error, state: AU.viewOf(room, device) }); return done(room, device) }
+  if (path === 'pass') { r = AU.humanPass(room, device); if (r.error) return fail(r); return done(room, device) }
+  if (path === 'end') { r = AU.hostEnd(room, device); if (r.error) return fail(r); return done(room, device) }
+  if (path === 'leave') { AU.leaveRoom(room, device); if (AU.rooms.has(room.code)) pushRoom(room); return send(res, 200, { ok: true }) }
+  return send(res, 404, { error: 'not found' })
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   try {
     if (url.pathname === '/healthz') return send(res, 200, { ok: true })
+    if (url.pathname.startsWith('/api/auction/')) return await auctionApi(req, res, url)
     if (url.pathname.startsWith('/api/')) {
       if (limited(clientIp(req))) return send(res, 429, { error: 'slow down' })
       if (req.method === 'GET' && url.pathname === '/api/leaderboard') {

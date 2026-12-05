@@ -11,4 +11,4 @@ export const TEAM_CITIES = ['Chennai', 'Mumbai', 'Kolkata', 'Bengaluru', 'Hydera
   'Karachi', 'Islamabad', 'Multan', 'Quetta', 'Peshawar', 'Lahore', 'London', 'Nottingham', 'No favourite']
 // analytics: only these event names are accepted
 export const EVENT_NAMES = ['session_start', 'game_start', 'game_finish', 'draft_abandon', 'level_cleared', 'share', 'install', 'push_on', 'push_off',
-  'vs_create', 'vs_join', 'howto_open', 'profile_saved', 'theme_toggle']
+  'vs_create', 'vs_join', 'howto_open', 'profile_saved', 'theme_toggle', 'feedback', 'auction_create', 'auction_join', 'auction_finish']
