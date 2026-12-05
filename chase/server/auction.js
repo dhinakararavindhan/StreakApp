@@ -79,7 +79,10 @@ export function leaveRoom(room, device) {
     const humans = room.teams.filter((x) => !x.bot)
     if (!humans.length) { rooms.delete(room.code); for (const s of room.streams) { try { s.res.end() } catch {} } return }
     if (room.host >= room.teams.length || room.teams[room.host].bot) room.host = room.teams.findIndex((x) => !x.bot)
-  } else if (room.phase === 'auction') { t.bot = true; t.device = null; t.name = t.name + ' (auto)' } // an auto-pilot takes over the paddle
+  } else if (room.phase === 'auction') {
+    t.bot = true; t.device = null; t.name = t.name + ' (auto)' // an auto-pilot takes over the paddle
+    if (!room.teams.some((x) => !x.bot) && room.streams.size === 0) rooms.delete(room.code) // nobody left to watch: close it
+  }
 }
 export function startRoom(room, device) {
   if (room.phase !== 'lobby') return err('Already started.', 409)
